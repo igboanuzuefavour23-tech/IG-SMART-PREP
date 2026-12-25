@@ -95,7 +95,7 @@ const count=n=>{const d=new Set(seen[n]||[]);return data[n].filter(q=>d.has(hid(
 function home(){
   clearInterval(clock);
   const names=Object.keys(data);
-  app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 6</p><p>Study smarter. Practise better. Perform brighter.</p>
+  app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 7</p><p>Study smarter. Practise better. Perform brighter.</p>
   ${names.length?`<div class="box"><b>Your progress</b>${names.map((n,i)=>`<p>${esc(n)}: ${count(n)} of ${data[n].length} done, ${data[n].length-count(n)} left</p><progress style="width:100%" max="${data[n].length}" value="${count(n)}"></progress>${count(n)?`<button onclick="delete seen[Object.keys(data)[${i}]];saveSeen();home()">Start ${esc(n)} over</button>`:''}`).join('')}</div>`:''}
   ${hist.length?`<div class="box"><b>History (last 50 tests)</b>${hist.map((h,k)=>`<button class="opt" onclick="view(${k})">${esc(h.course)}: ${right(h)}/${h.items.length}<br>${esc(h.date)}</button>`).slice(0,5).join('')}${hist.length>5?`<details><summary>Older tests</summary>${hist.map((h,k)=>`<button class="opt" onclick="view(${k})">${esc(h.course)}: ${right(h)}/${h.items.length}<br>${esc(h.date)}</button>`).slice(5).join('')}</details>`:''}</div>`:''}
   <div class="box"><b>Start a test</b>
@@ -117,11 +117,30 @@ B) 4
 ANS: B
 EXP: 2 and 2 make 4"></textarea>
   <button onclick="add()">Add questions</button></div>
-  <div class="box"><b>Backup</b><p>Copy your backup and keep it in your notes. To restore, paste it in the big box above and tap Add questions in Type or restore.</p>
-  <button onclick="backup()">Show backup</button><textarea id="out" rows="4" hidden></textarea></div>`;
+  <div class="box"><b>Full backup</b><p>Saves your questions, progress and history. Your Gemini key is not included.</p>
+  <button onclick="backup()">Save backup file</button><p>Restore from a backup file:</p><input type="file" accept=".json,application/json" onchange="restoreFile(this)"></div>`;
 }
 
-function backup(){const o=$('out');o.hidden=false;o.value=JSON.stringify(data);o.select()}
+function backup(){
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({full:1,data,seen,hist,fix})],{type:'application/json'}));
+  a.download='ig-smart-prep-backup.json';
+  document.body.appendChild(a);a.click();a.remove();
+}
+function restore(text){
+  let b;
+  try{b=JSON.parse(text)}catch(e){return alert('That backup is not complete.')}
+  if(b.full){
+    Object.assign(data,b.data);
+    for(const k in b.seen)seen[k]=[...new Set((seen[k]||[]).concat(b.seen[k]))];
+    const have=new Set(hist.map(h=>JSON.stringify(h)));
+    hist=hist.concat(b.hist.filter(h=>!have.has(JSON.stringify(h)))).sort((x,y)=>(y.t||0)-(x.t||0)).slice(0,50);
+    fix=[...new Set(fix.concat(b.fix||[]))];
+    saveSeen();put('cbtHist',hist);put('cbtFix',fix);
+  }else Object.assign(data,b);
+  save();home();alert('Backup restored');
+}
+function restoreFile(input){const f=input.files[0];if(f)f.text().then(restore)}
 
 function parse(text){
   const list=[];let q;
@@ -138,11 +157,7 @@ function parse(text){
 
 function add(){
   const text=$('text').value.trim();
-  if(text.startsWith('{')){
-    try{Object.assign(data,JSON.parse(text));save();home();alert('Backup restored')}
-    catch(e){alert('That backup is not complete. Copy all of it.')}
-    return;
-  }
+  if(text.startsWith('{'))return restore(text);
   const name=$('name').value.trim();
   if(!name)return alert('Type the course name');
   const all=parse(text), ok=all.filter(q=>q.o.length>1&&q.a>=0&&q.a<q.o.length);
@@ -202,7 +217,7 @@ function finish(){
   clearInterval(clock);
   const {list,picked,mins}=quiz;
   seen[course]=[...new Set((seen[course]||[]).concat(list.filter((q,i)=>picked[i]!==undefined).map(hid)))];saveSeen();
-  hist.unshift({course,mins,date:new Date().toLocaleString(),items:list.map((q,i)=>({...q,p:picked[i]}))});
+  hist.unshift({t:Date.now(),course,mins,date:new Date().toLocaleString(),items:list.map((q,i)=>({...q,p:picked[i]}))});
   hist=hist.slice(0,50);
   try{localStorage.setItem('cbtHist',JSON.stringify(hist))}catch(e){}
   view(0);
