@@ -95,7 +95,7 @@ const count=n=>{const d=new Set(seen[n]||[]);return data[n].filter(q=>d.has(hid(
 function home(){
   clearInterval(clock);
   const names=Object.keys(data);
-  app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 5</p><p>Study smarter. Practise better. Perform brighter.</p>
+  app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 6</p><p>Study smarter. Practise better. Perform brighter.</p>
   ${names.length?`<div class="box"><b>Your progress</b>${names.map((n,i)=>`<p>${esc(n)}: ${count(n)} of ${data[n].length} done, ${data[n].length-count(n)} left</p><progress style="width:100%" max="${data[n].length}" value="${count(n)}"></progress>${count(n)?`<button onclick="delete seen[Object.keys(data)[${i}]];saveSeen();home()">Start ${esc(n)} over</button>`:''}`).join('')}</div>`:''}
   ${hist.length?`<div class="box"><b>History (last 50 tests)</b>${hist.map((h,k)=>`<button class="opt" onclick="view(${k})">${esc(h.course)}: ${right(h)}/${h.items.length}<br>${esc(h.date)}</button>`).slice(0,5).join('')}${hist.length>5?`<details><summary>Older tests</summary>${hist.map((h,k)=>`<button class="opt" onclick="view(${k})">${esc(h.course)}: ${right(h)}/${h.items.length}<br>${esc(h.date)}</button>`).slice(5).join('')}</details>`:''}</div>`:''}
   <div class="box"><b>Start a test</b>
@@ -228,4 +228,5 @@ function redo(k,missed){
 }
 
 home();
+if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{const p=document.createElement('p');p.textContent='Ready to use offline ✓';app.prepend(p)}).catch(()=>{});
 </script>
