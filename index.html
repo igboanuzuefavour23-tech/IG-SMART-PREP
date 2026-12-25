@@ -15,6 +15,10 @@
   .opt.on{background:var(--main);color:#fff}
   #time{position:sticky;top:0;background:var(--ink);color:#fff;padding:10px;text-align:center;font-size:1.3rem;border-radius:8px}
   .good{background:var(--good)} .bad{background:var(--bad)}
+  .nums{display:grid;grid-template-columns:repeat(5,1fr);gap:8px}
+  .nums button{margin:0;padding:10px 0;background:#fff;color:#14302b;border:1px solid #9bb5ae}
+  .nums button.done{background:var(--good)}
+  .nums button.now{border:3px solid var(--ink)}
 </style>
 <main id="app"></main>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
@@ -163,7 +167,8 @@ function show(i){
   ${q.o.map((o,j)=>`<button class="opt${quiz.picked[i]===j?' on':''}" onclick="pick(this,${i},${j})">${'ABCDE'[j]}. ${esc(o)}</button>`).join('')}</div>
   ${i<n-1?`<button onclick="show(${i+1})">Next</button>`:''}
   ${i?`<button onclick="show(${i-1})">Previous</button>`:''}
-  <button onclick="finish()">Submit test</button>`;
+  <button onclick="finish()">Submit test</button>
+  <div class="box"><p>Jump to a question (green means answered)</p><div class="nums">${quiz.list.map((x,k)=>`<button id="n${k}" class="${quiz.picked[k]===undefined?'':'done'}${k===i?' now':''}" onclick="show(${k})">${k+1}</button>`).join('')}</div></div>`;
   scrollTo(0,0);
 }
 
@@ -177,6 +182,7 @@ function pick(btn,i,j){
   quiz.picked[i]=j;
   btn.parentNode.querySelectorAll('.opt').forEach(b=>b.classList.remove('on'));
   btn.classList.add('on');
+  $('n'+i).classList.add('done');
 }
 
 function finish(){
