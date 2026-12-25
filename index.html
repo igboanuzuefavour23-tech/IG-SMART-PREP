@@ -86,10 +86,18 @@ async function extract(){
   if($('go')){home();status(msg)}
 }
 
+const hid=q=>{let h=5381;for(const c of q.q+q.o)h=(h*33^c.charCodeAt(0))>>>0;return h};
+let seen={}, course='';
+try{seen=JSON.parse(localStorage.getItem('cbtSeen'))||{}}catch(e){}
+const saveSeen=()=>{try{localStorage.setItem('cbtSeen',JSON.stringify(seen))}catch(e){}};
+const count=n=>{const d=new Set(seen[n]||[]);return data[n].filter(q=>d.has(hid(q))).length};
+
 function home(){
   clearInterval(clock);
   const names=Object.keys(data);
-  app.innerHTML=`<h1>IG Smart Prep</h1><p>Study smarter. Practise better. Perform brighter.</p>
+  app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 5</p><p>Study smarter. Practise better. Perform brighter.</p>
+  ${names.length?`<div class="box"><b>Your progress</b>${names.map((n,i)=>`<p>${esc(n)}: ${count(n)} of ${data[n].length} done, ${data[n].length-count(n)} left</p><progress style="width:100%" max="${data[n].length}" value="${count(n)}"></progress>${count(n)?`<button onclick="delete seen[Object.keys(data)[${i}]];saveSeen();home()">Start ${esc(n)} over</button>`:''}`).join('')}</div>`:''}
+  ${hist.length?`<div class="box"><b>History (last 50 tests)</b>${hist.map((h,k)=>`<button class="opt" onclick="view(${k})">${esc(h.course)}: ${right(h)}/${h.items.length}<br>${esc(h.date)}</button>`).slice(0,5).join('')}${hist.length>5?`<details><summary>Older tests</summary>${hist.map((h,k)=>`<button class="opt" onclick="view(${k})">${esc(h.course)}: ${right(h)}/${h.items.length}<br>${esc(h.date)}</button>`).slice(5).join('')}</details>`:''}</div>`:''}
   <div class="box"><b>Start a test</b>
   ${names.length?`<select id="course">${names.map(n=>`<option value="${esc(n)}">${esc(n)} (${data[n].length})</option>`).join('')}</select>
   <input id="num" type="number" placeholder="How many questions? (20)">
@@ -150,7 +158,9 @@ function add(){
 const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[a[i],a[j]]=[a[j],a[i]]}return a};
 
 function start(){
-  const list=shuffle([...data[$('course').value]]).slice(0,Math.abs(+$('num').value)||20);
+  course=$('course').value;
+  const d=new Set(seen[course]||[]), all=shuffle([...data[course]]);
+  const list=all.filter(q=>!d.has(hid(q))).concat(all.filter(q=>d.has(hid(q)))).slice(0,Math.abs(+$('num').value)||20);
   run(list,Math.abs(+$('mins').value)||15);
 }
 
@@ -185,18 +195,37 @@ function pick(btn,i,j){
   $('n'+i).classList.add('done');
 }
 
+let hist=[];
+try{hist=JSON.parse(localStorage.getItem('cbtHist'))||[]}catch(e){}
+
 function finish(){
   clearInterval(clock);
-  const {list,picked}=quiz;
-  const wrong=list.filter((q,i)=>picked[i]!==q.a);
-  const score=list.length-wrong.length;
-  quiz.wrong=wrong;
-  app.innerHTML=`<div class="box"><h1>You scored ${score}/${list.length} (${Math.round(score/list.length*100)}%)</h1>
-  ${wrong.length?'<button onclick="run(shuffle(quiz.wrong),quiz.mins)">Retry the ones I missed</button>':''}
-  <button onclick="home()">Back home</button></div>`+list.map((q,i)=>`<div class="box ${picked[i]===q.a?'good':'bad'}">
-  <b>${i+1}. ${esc(q.q)}</b><br>Your answer: ${picked[i]===undefined?'none':esc(q.o[picked[i]])}
+  const {list,picked,mins}=quiz;
+  seen[course]=[...new Set((seen[course]||[]).concat(list.filter((q,i)=>picked[i]!==undefined).map(hid)))];saveSeen();
+  hist.unshift({course,mins,date:new Date().toLocaleString(),items:list.map((q,i)=>({...q,p:picked[i]}))});
+  hist=hist.slice(0,50);
+  try{localStorage.setItem('cbtHist',JSON.stringify(hist))}catch(e){}
+  view(0);
+}
+
+const right=h=>h.items.filter(q=>q.p===q.a).length;
+
+function view(k){
+  const h=hist[k], n=h.items.length, score=right(h);
+  app.innerHTML=`<div class="box"><h1>You scored ${score}/${n} (${Math.round(score/n*100)}%)</h1><p>${esc(h.course)}, ${esc(h.date)}</p>
+  ${score<n?`<button onclick="redo(${k},true)">Redo the ones I missed</button>`:''}
+  <button onclick="redo(${k})">Redo the whole test</button>
+  <button onclick="home()">Back home</button></div>`+h.items.map((q,i)=>`<div class="box ${q.p===q.a?'good':'bad'}">
+  <b>${i+1}. ${esc(q.q)}</b><br>Your answer: ${q.p===undefined||q.p===null?'none':esc(q.o[q.p])}
   <br>Correct answer: ${esc(q.o[q.a])}${q.e?'<br>'+esc(q.e):''}</div>`).join('');
   scrollTo(0,0);
 }
+
+function redo(k,missed){
+  const h=hist[k];
+  course=h.course;
+  run(shuffle(h.items.filter(q=>!missed||q.p!==q.a).map(({p,...q})=>q)),h.mins);
+}
+
 home();
 </script>
