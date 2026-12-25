@@ -17,6 +17,7 @@
   .good{background:var(--good)} .bad{background:var(--bad)}
 </style>
 <main id="app"></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
 <script>
 const KEY='cbtData', app=document.getElementById('app');
 let data={}, quiz, clock;
@@ -24,6 +25,62 @@ try{data=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
 const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(data))}catch(e){alert('Could not save. Copy a backup now.')}};
 const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
 const $=id=>document.getElementById(id);
+
+const load=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
+const put=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let fix=load('cbtFix',[]), done=load('cbtDone',{}), busy=false;
+const MODELS=['gemini-3.8-flash','gemini-3.5-flash-lite'], STEP=6;
+const PROMPT=`These are pages of a student's past questions, often photos of a CBT screen. Extract every multiple choice question. Ignore any option that is selected, ticked or marked: solve each question yourself. Reply with only JSON: {"q":[{"q":"question","o":["option","option"],"a":0,"e":"short simple reason"}],"bad":["page number and what is wrong"]}. a is the index of the correct option. Never guess unreadable text. If a question or option cannot be read, needs a picture, or you are not sure of the answer, leave it out of q and describe it in bad.`;
+const status=t=>{const s=document.getElementById('status');if(s)s.textContent=t};
+
+async function ask(key,pdf,first){
+  let last='';
+  for(const m of MODELS){
+    const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`,{method:'POST',
+      headers:{'Content-Type':'application/json','x-goog-api-key':key},
+      body:JSON.stringify({contents:[{parts:[{inline_data:{mime_type:'application/pdf',data:pdf}},{text:PROMPT+` The first page given here is page ${first} of the file.`}]}],generationConfig:{responseMimeType:'application/json'}})});
+    const j=await r.json();
+    if(r.ok){
+      const t=(j.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||'').join('');
+      return JSON.parse(t);
+    }
+    last=`${r.status}: ${j.error?.message||'request failed'}`;
+    if(![404,429,500,503].includes(r.status))break;
+  }
+  throw new Error(last);
+}
+
+async function extract(){
+  if(busy)return;
+  const key=$('gkey').value.trim(), name=$('pname').value.trim(), files=[...$('pdf').files];
+  if(!key||!name||!files.length)return status('Add your key, the course name and a PDF.');
+  put('cbtKey',key);busy=true;$('go').disabled=true;
+  let added=0,msg;
+  try{
+    if(!window.PDFLib)throw new Error('PDF tool did not load. Reload the page.');
+    for(const f of files){
+      const src=await PDFLib.PDFDocument.load(await f.arrayBuffer());
+      const total=src.getPageCount(), id=name+'|'+f.name+'|'+f.size;
+      for(let p=done[id]||0;p<total;p+=STEP){
+        status(`${f.name}: reading from page ${p+1} of ${total}. Keep this page open.`);
+        const part=await PDFLib.PDFDocument.create();
+        const nums=[...Array(Math.min(STEP,total-p)).keys()].map(n=>n+p);
+        (await part.copyPages(src,nums)).forEach(x=>part.addPage(x));
+        const r=await ask(key,await part.saveAsBase64(),p+1);
+        const ok=(r.q||[]).filter(q=>q.q&&Array.isArray(q.o)&&q.o.length>1&&q.o.length<6&&Number.isInteger(q.a)&&q.a>=0&&q.a<q.o.length);
+        const have=data[name]||[], seen=new Set(have.map(q=>q.q+q.o));
+        const fresh=ok.filter(q=>!seen.has(q.q+q.o)&&seen.add(q.q+q.o));
+        data[name]=have.concat(fresh);added+=fresh.length;
+        (r.bad||[]).forEach(x=>fix.push(`${name}, ${f.name}: ${x}`));
+        save();put('cbtFix',fix);
+        done[id]=p+nums.length;put('cbtDone',done);
+      }
+    }
+    msg=`Done. Added ${added} questions.`;
+  }catch(e){msg=`Stopped after adding ${added}. ${e.message} Choose the same PDF again to continue.`}
+  busy=false;
+  if($('go')){home();status(msg)}
+}
 
 function home(){
   clearInterval(clock);
@@ -34,7 +91,13 @@ function home(){
   <input id="num" type="number" placeholder="How many questions? (20)">
   <input id="mins" type="number" placeholder="How many minutes? (15)">
   <button onclick="start()">Start test</button>`:'<p>No questions yet. Add some below.</p>'}</div>
-  <div class="box"><b>Add questions</b>
+  <div class="box"><b>Add past question PDFs</b>
+  <input id="gkey" type="password" placeholder="Paste your Gemini key" value="${esc(load('cbtKey',''))}">
+  <input id="pname" placeholder="Course name, e.g. GST 101">
+  <input id="pdf" type="file" accept="application/pdf" multiple>
+  <button id="go" onclick="extract()">Get questions from PDF</button><p id="status" role="status"></p></div>
+  ${fix.length?`<div class="box"><b>Check these yourself</b>${fix.map(f=>`<p>${esc(f)}</p>`).join('')}<button onclick="fix=[];put('cbtFix',fix);home()">Clear list</button></div>`:''}
+  <div class="box"><b>Type or restore</b>
   <input id="name" placeholder="Course name, e.g. GST 101">
   <textarea id="text" rows="8" placeholder="1. What is 2 + 2?
 A) 3
@@ -42,7 +105,7 @@ B) 4
 ANS: B
 EXP: 2 and 2 make 4"></textarea>
   <button onclick="add()">Add questions</button></div>
-  <div class="box"><b>Backup</b><p>Copy your backup and keep it in your notes. To restore, paste it in the big box above and tap Add questions.</p>
+  <div class="box"><b>Backup</b><p>Copy your backup and keep it in your notes. To restore, paste it in the big box above and tap Add questions in Type or restore.</p>
   <button onclick="backup()">Show backup</button><textarea id="out" rows="4" hidden></textarea></div>`;
 }
 
