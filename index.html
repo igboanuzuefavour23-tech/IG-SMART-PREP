@@ -129,8 +129,8 @@ async function sortTopics(){
 function home(){
   clearInterval(clock);
   const names=Object.keys(data);
-  app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 9</p><p>Study smarter. Practise better. Perform brighter.</p>
-  ${names.length?`<div class="box"><b>Your progress</b>${names.map((n,i)=>`<p>${esc(n)}: ${count(n)} of ${data[n].length} done, ${data[n].length-count(n)} left</p><progress style="width:100%" max="${data[n].length}" value="${count(n)}"></progress>${count(n)?`<button onclick="delete seen[Object.keys(data)[${i}]];saveSeen();home()">Start ${esc(n)} over</button>`:''}`).join('')}</div>`:''}
+  app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 10</p><p>Study smarter. Practise better. Perform brighter.</p>
+  ${names.length?`<div class="box"><b>Your progress</b>${names.map((n,i)=>`<p>${esc(n)}: ${count(n)} of ${data[n].length} done, ${data[n].length-count(n)} left</p><progress style="width:100%" max="${data[n].length}" value="${count(n)}"></progress>${count(n)?`<button onclick="delete seen[Object.keys(data)[${i}]];saveSeen();push();home()">Start ${esc(n)} over</button>`:''}`).join('')}</div>`:''}
   ${hist.length?`<div class="box"><b>History (last 50 tests)</b>${hist.map((h,k)=>`<button class="opt" onclick="view(${k})">${esc(h.course)}: ${right(h)}/${h.items.length}<br>${esc(h.date)}</button>`).slice(0,5).join('')}${hist.length>5?`<details><summary>Older tests</summary>${hist.map((h,k)=>`<button class="opt" onclick="view(${k})">${esc(h.course)}: ${right(h)}/${h.items.length}<br>${esc(h.date)}</button>`).slice(5).join('')}</details>`:''}</div>`:''}
   <div class="box"><b>Start a test</b>
   ${names.length?`<select id="course" onchange="showTopics()">${names.map(n=>`<option value="${esc(n)}">${esc(n)} (${data[n].length})</option>`).join('')}</select>
@@ -310,4 +310,107 @@ function redo(k,missed){
 
 home();
 if('serviceWorker' in navigator)navigator.serviceWorker.register('sw.js').then(()=>navigator.serviceWorker.ready).then(()=>{const p=document.createElement('p');p.textContent='Ready to use offline ✓';app.prepend(p)}).catch(()=>{});
+</script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+<script>
+const ADMIN='igboanuzuefavour23@gmail.com';
+firebase.initializeApp({apiKey:'AIzaSyBHlQ0yXEBqlpgP_P2IHg1VZsxHQBRZs5c',authDomain:'ig-smart-prep.firebaseapp.com',projectId:'ig-smart-prep',storageBucket:'ig-smart-prep.firebasestorage.app',messagingSenderId:'109466343310',appId:'1:109466343310:web:17ff6d01c898a70dc0b6df'});
+const auth=firebase.auth(), db=firebase.firestore();
+db.enablePersistence().catch(()=>{});
+let me=load('cbtMe',null), note='';
+const isAdmin=()=>!!me&&me.email===ADMIN;
+const testing=()=>!!$('time');
+const oldHome=home, oldView=view, oldFinish=finish;
+
+home=function(){
+  if(!me){clearInterval(clock);app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 10</p><div class="box"><p>Sign in to practise. Your name, email, scores and progress are shared with the admin.</p><button onclick="signIn()">Sign in with Google</button><p id="lstatus">${esc(note)}</p></div>`;return}
+  oldHome();
+  if(!isAdmin())app.querySelectorAll('.box').forEach(b=>{const t=b.querySelector('b');if(t&&['Topics','Add past question PDFs','Check these yourself','Type or restore','Full backup'].includes(t.textContent))b.remove()});
+  app.insertAdjacentHTML('beforeend',`<div class="box"><b>My account</b><p>${esc(me.email)}</p><input id="myname" value="${esc(me.name)}"><button onclick="rename()">Save my name</button><button onclick="auth.signOut()">Sign out</button></div>`+
+  (isAdmin()?`<div class="box"><b>Admin</b><button onclick="publish()">Publish questions to everyone</button><button onclick="people()">See everyone’s progress</button><p id="astatus">${esc(note)}</p></div>`:`<p>${esc(note)}</p>`));
+};
+view=function(k){oldView(k);if(!isAdmin())app.querySelectorAll('button').forEach(b=>{if(b.textContent==='Get detailed explanations')b.remove()})};
+finish=function(){oldFinish();push()};
+
+function signIn(){
+  auth.signInWithPopup(new firebase.auth.GoogleAuthProvider()).catch(e=>{$('lstatus').textContent='Could not sign in. Open the site in Safari and try again. '+e.message});
+}
+function push(){
+  const u=auth.currentUser;if(!u||!me)return;
+  let keep=hist.slice();
+  while(keep.length>1&&JSON.stringify(keep).length>300000)keep.pop();
+  const stats=Object.keys(data).map(c=>`${c}: ${count(c)} of ${data[c].length} done`);
+  const scores=hist.slice(0,5).map(h=>`${h.course} ${right(h)}/${h.items.length}, ${h.date}`);
+  db.collection('users').doc(u.uid).set({name:me.name,email:me.email,stats,scores,tests:hist.length,seen:JSON.stringify(seen),hist:JSON.stringify(keep)}).catch(()=>{});
+}
+function rename(){const n=$('myname').value.trim();if(n){me.name=n.slice(0,60);put('cbtMe',me);push();alert('Saved')}}
+
+async function cloudBank(){
+  const snap=await db.collection('bank').get(), out={};
+  snap.docs.map(d=>d.data()).sort((a,b)=>a.i-b.i).forEach(d=>{out[d.c]=(out[d.c]||[]).concat(JSON.parse(d.q))});
+  return out;
+}
+async function sync(u){
+  const mine=await db.collection('users').doc(u.uid).get();
+  if(mine.exists){
+    const d=mine.data(), s=JSON.parse(d.seen||'{}');
+    for(const k in s)seen[k]=[...new Set((seen[k]||[]).concat(s[k]))];
+    const have=new Set(hist.map(h=>h.t+h.course));
+    hist=hist.concat(JSON.parse(d.hist||'[]').filter(h=>!have.has(h.t+h.course))).sort((a,b)=>(b.t||0)-(a.t||0)).slice(0,50);
+    me.name=d.name||me.name;
+    saveSeen();put('cbtHist',hist);put('cbtMe',me);
+  }
+  const bank=await cloudBank();
+  if(isAdmin()){for(const c in bank)if(!data[c])data[c]=bank[c]}
+  else if(Object.keys(bank).length)data=bank;
+  const t=await db.collection('meta').doc('topics').get();
+  if(t.exists){const cloud=JSON.parse(t.data().t);topics=isAdmin()?{...cloud,...topics}:cloud;put('cbtTopics',topics)}
+  save();push();
+}
+
+async function publish(){
+  const say=t=>{const e=$('astatus');if(e)e.textContent=t};
+  try{
+    if(!navigator.onLine)return say('Turn your data on first.');
+    say('Checking…');
+    const old=await db.collection('bank').get({source:'server'}), cloud=await cloudBank();
+    const total=o=>Object.values(o).reduce((n,l)=>n+l.length,0);
+    if(total(data)<total(cloud)&&!confirm(`Online has ${total(cloud)} questions, this phone has ${total(data)}. Replace anyway?`))return say('Cancelled.');
+    const batch=db.batch(), keep=new Set();
+    for(const c in data){
+      let part=[], size=0, i=0;
+      const flush=()=>{if(!part.length)return;const id=encodeURIComponent(c)+'_'+i;keep.add(id);batch.set(db.collection('bank').doc(id),{c,i,q:JSON.stringify(part)});i++;part=[];size=0};
+      for(const q of data[c]){const n=JSON.stringify(q).length;if(size+n>250000)flush();part.push(q);size+=n}
+      flush();
+    }
+    old.docs.forEach(d=>{if(!keep.has(d.id))batch.delete(d.ref)});
+    batch.set(db.collection('meta').doc('topics'),{t:JSON.stringify(topics)});
+    say('Publishing… keep this page open.');
+    await batch.commit();
+    say(`Published ${total(data)} questions.`);
+  }catch(e){say('Publishing failed. '+e.message)}
+}
+
+async function people(){
+  try{
+    const snap=await db.collection('users').get();
+    app.innerHTML='<h1>Everyone’s progress</h1><button onclick="home()">Back home</button>'+snap.docs.map(d=>{const u=d.data();return `<div class="box"><b>${esc(u.name)}</b><p>${esc(u.email)}</p><p>Tests taken: ${u.tests||0}</p>${(u.stats||[]).map(x=>`<p>${esc(x)}</p>`).join('')}${(u.scores||[]).map(x=>`<p>${esc(x)}</p>`).join('')}</div>`}).join('');
+    scrollTo(0,0);
+  }catch(e){alert('Could not load. '+e.message)}
+}
+
+auth.onAuthStateChanged(async u=>{
+  if(!u){me=null;localStorage.removeItem('cbtMe');if(!testing())home();return}
+  const last=load('cbtUid','');
+  if(last&&last!==u.uid){seen={};hist=[];saveSeen();put('cbtHist',hist)}
+  put('cbtUid',u.uid);
+  me={uid:u.uid,email:u.email,name:me&&me.uid===u.uid?me.name:u.displayName||u.email};
+  put('cbtMe',me);
+  note='Syncing…';if(!testing())home();
+  try{await sync(u);note=''}catch(e){note='Could not sync. '+e.message}
+  if(!testing())home();
+});
+home();
 </script>
