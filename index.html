@@ -129,7 +129,7 @@ async function sortTopics(){
 function home(){
   clearInterval(clock);
   const names=Object.keys(data);
-  app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 8</p><p>Study smarter. Practise better. Perform brighter.</p>
+  app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 9</p><p>Study smarter. Practise better. Perform brighter.</p>
   ${names.length?`<div class="box"><b>Your progress</b>${names.map((n,i)=>`<p>${esc(n)}: ${count(n)} of ${data[n].length} done, ${data[n].length-count(n)} left</p><progress style="width:100%" max="${data[n].length}" value="${count(n)}"></progress>${count(n)?`<button onclick="delete seen[Object.keys(data)[${i}]];saveSeen();home()">Start ${esc(n)} over</button>`:''}`).join('')}</div>`:''}
   ${hist.length?`<div class="box"><b>History (last 50 tests)</b>${hist.map((h,k)=>`<button class="opt" onclick="view(${k})">${esc(h.course)}: ${right(h)}/${h.items.length}<br>${esc(h.date)}</button>`).slice(0,5).join('')}${hist.length>5?`<details><summary>Older tests</summary>${hist.map((h,k)=>`<button class="opt" onclick="view(${k})">${esc(h.course)}: ${right(h)}/${h.items.length}<br>${esc(h.date)}</button>`).slice(5).join('')}</details>`:''}</div>`:''}
   <div class="box"><b>Start a test</b>
@@ -266,14 +266,39 @@ function finish(){
 
 const right=h=>h.items.filter(q=>q.p===q.a).length;
 
+const DEEP=`Teach a university student each question below in detail. Biology, zoology and other theory: explain the concept, why the correct option is right, why each other option is wrong, and a memory tip. Maths, physics and calculations: state the formula, define each symbol with units, substitute and solve step by step. Use plain text with line breaks, no LaTeX or markdown. If the marked answer looks wrong, say so clearly at the start. Reply with only JSON: {"r":[[question number,"explanation"]]}.`;
+async function deepen(k){
+  if(busy)return;
+  const h=hist[k], say=t=>{const e=$('dstatus');if(e)e.textContent=t}, key=load('cbtKey','');
+  if(!key)return say('Your Gemini key is missing. Add it on the home page by uploading a PDF.');
+  const bank=data[h.course]||[], map=new Map(bank.map(q=>[hid(q),q]));
+  const todo=h.items.map(q=>map.get(hid(q))).filter(q=>q&&!q.d);
+  busy=true;
+  let msg='';
+  try{
+    for(let i=0;i<todo.length;i+=10){
+      say(`Explaining ${i+1} of ${todo.length}. Keep this page open.`);
+      const batch=todo.slice(i,i+10);
+      const r=await ask(key,[{text:DEEP+'\n'+batch.map((q,n)=>`${n}. ${q.q}\nOptions: ${q.o.join('; ')}\nMarked answer: ${q.o[q.a]}`).join('\n\n')}]);
+      (r.r||[]).forEach(([n,d])=>{if(batch[n])batch[n].d=String(d)});
+      save();
+    }
+    if(todo.some(q=>!q.d))msg='Some were skipped. Tap the button again.';
+  }catch(e){msg=`Stopped. ${e.message} Tap the button again to continue.`}
+  busy=false;
+  if($('dstatus')){view(k);say(msg)}
+}
+
 function view(k){
   const h=hist[k], n=h.items.length, score=right(h);
+  const deep=new Map((data[h.course]||[]).map(q=>[hid(q),q.d]));
   app.innerHTML=`<div class="box"><h1>You scored ${score}/${n} (${Math.round(score/n*100)}%)</h1><p>${esc(h.course)}, ${esc(h.date)}</p>
   ${score<n?`<button onclick="redo(${k},true)">Redo the ones I missed</button>`:''}
   <button onclick="redo(${k})">Redo the whole test</button>
+  <button onclick="deepen(${k})">Get detailed explanations</button><p id="dstatus" role="status"></p>
   <button onclick="home()">Back home</button></div>`+h.items.map((q,i)=>`<div class="box ${q.p===q.a?'good':'bad'}">
   <b>${i+1}. ${esc(q.q)}</b><br>Your answer: ${q.p===undefined||q.p===null?'none':esc(q.o[q.p])}
-  <br>Correct answer: ${esc(q.o[q.a])}${q.e?'<br>'+esc(q.e):''}</div>`).join('');
+  <br>Correct answer: ${esc(q.o[q.a])}${deep.get(hid(q))?`<p style="white-space:pre-wrap">${esc(deep.get(hid(q)))}</p>`:q.e?'<br>'+esc(q.e):''}</div>`).join('');
   scrollTo(0,0);
 }
 
