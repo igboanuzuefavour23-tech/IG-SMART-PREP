@@ -37,12 +37,12 @@ const MODELS=['gemini-3.8-flash','gemini-3.5-flash-lite'], STEP=6;
 const PROMPT=`These are pages of a student's past questions, often photos of a CBT screen. Extract every multiple choice question. Ignore any option that is selected, ticked or marked: solve each question yourself. Reply with only JSON: {"q":[{"q":"question","o":["option","option"],"a":0,"e":"short simple reason"}],"bad":["page number and what is wrong"]}. a is the index of the correct option. Never guess unreadable text. If a question or option cannot be read, needs a picture, or you are not sure of the answer, leave it out of q and describe it in bad.`;
 const status=t=>{const s=document.getElementById('status');if(s)s.textContent=t};
 
-async function ask(key,pdf,first){
+async function ask(key,parts){
   let last='';
   for(const m of MODELS){
     const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`,{method:'POST',
       headers:{'Content-Type':'application/json','x-goog-api-key':key},
-      body:JSON.stringify({contents:[{parts:[{inline_data:{mime_type:'application/pdf',data:pdf}},{text:PROMPT+` The first page given here is page ${first} of the file.`}]}],generationConfig:{responseMimeType:'application/json'}})});
+      body:JSON.stringify({contents:[{parts}],generationConfig:{responseMimeType:'application/json'}})});
     const j=await r.json();
     if(r.ok){
       const t=(j.candidates?.[0]?.content?.parts||[]).filter(p=>!p.thought).map(p=>p.text||'').join('');
@@ -70,7 +70,7 @@ async function extract(){
         const part=await PDFLib.PDFDocument.create();
         const nums=[...Array(Math.min(STEP,total-p)).keys()].map(n=>n+p);
         (await part.copyPages(src,nums)).forEach(x=>part.addPage(x));
-        const r=await ask(key,await part.saveAsBase64(),p+1);
+        const r=await ask(key,[{inline_data:{mime_type:'application/pdf',data:await part.saveAsBase64()}},{text:PROMPT+` The first page given here is page ${p+1} of the file.`}]);
         const ok=(r.q||[]).filter(q=>q.q&&Array.isArray(q.o)&&q.o.length>1&&q.o.length<6&&Number.isInteger(q.a)&&q.a>=0&&q.a<q.o.length);
         const have=data[name]||[], seen=new Set(have.map(q=>q.q+q.o));
         const fresh=ok.filter(q=>!seen.has(q.q+q.o)&&seen.add(q.q+q.o));
@@ -92,17 +92,55 @@ try{seen=JSON.parse(localStorage.getItem('cbtSeen'))||{}}catch(e){}
 const saveSeen=()=>{try{localStorage.setItem('cbtSeen',JSON.stringify(seen))}catch(e){}};
 const count=n=>{const d=new Set(seen[n]||[]);return data[n].filter(q=>d.has(hid(q))).length};
 
+let topics=load('cbtTopics',{});
+
+function showTopics(){
+  const c=$('course').value, names=(topics[c]||[]).concat('Others');
+  const counts=names.map(t=>[t,(data[c]||[]).filter(q=>q.t===t).length]).filter(x=>x[1]);
+  $('tlist').innerHTML=counts.length?'<p>Tick topics (none ticked means all)</p>'+counts.map(([t,n])=>`<label style="display:block;padding:8px 0"><input type="checkbox" class="tp" style="width:auto;margin-right:8px" value="${esc(t)}">${esc(t)} (${n})</label>`).join(''):'';
+}
+function loadTopics(){$('tnames').value=(topics[$('tcourse').value]||[]).join('\n')}
+
+async function sortTopics(){
+  if(busy)return;
+  const c=$('tcourse').value, list=[...new Set($('tnames').value.split('\n').map(x=>x.trim()).filter(x=>x&&x!=='Others'))];
+  const say=t=>{const e=$('tstatus');if(e)e.textContent=t}, key=load('cbtKey','');
+  if(!key)return say('Paste your Gemini key in the PDF box, then upload a PDF once.');
+  if(!list.length)return say('Type your topics, one on each line.');
+  if(String(topics[c])!==String(list))data[c].forEach(q=>delete q.t);
+  topics[c]=list;put('cbtTopics',topics);save();
+  busy=true;$('tbtn').disabled=true;
+  const todo=data[c].filter(q=>!q.t);
+  let msg='All questions are sorted.';
+  try{
+    for(let i=0;i<todo.length;i+=80){
+      say(`Sorting ${i+1} of ${todo.length}. Keep this page open.`);
+      const batch=todo.slice(i,i+80);
+      const r=await ask(key,[{text:`Put each question under one topic of this course outline. Use -1 if it fits none. Reply with only JSON: {"r":[[question number,topic number]]}.\nTopics:\n${list.map((t,k)=>k+'. '+t).join('\n')}\nQuestions:\n${batch.map((q,k)=>k+'. '+q.q+' | '+q.o.join('; ')).join('\n')}`}]);
+      (r.r||[]).forEach(([n,k])=>{if(batch[n])batch[n].t=list[k]||'Others'});
+      save();
+    }
+    if(data[c].some(q=>!q.t))msg='Some were skipped. Tap the button again.';
+  }catch(e){msg=`Stopped. ${e.message} Tap the button again to continue.`}
+  busy=false;
+  if($('tbtn')){home();say(msg)}
+}
+
 function home(){
   clearInterval(clock);
   const names=Object.keys(data);
-  app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 7</p><p>Study smarter. Practise better. Perform brighter.</p>
+  app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 8</p><p>Study smarter. Practise better. Perform brighter.</p>
   ${names.length?`<div class="box"><b>Your progress</b>${names.map((n,i)=>`<p>${esc(n)}: ${count(n)} of ${data[n].length} done, ${data[n].length-count(n)} left</p><progress style="width:100%" max="${data[n].length}" value="${count(n)}"></progress>${count(n)?`<button onclick="delete seen[Object.keys(data)[${i}]];saveSeen();home()">Start ${esc(n)} over</button>`:''}`).join('')}</div>`:''}
   ${hist.length?`<div class="box"><b>History (last 50 tests)</b>${hist.map((h,k)=>`<button class="opt" onclick="view(${k})">${esc(h.course)}: ${right(h)}/${h.items.length}<br>${esc(h.date)}</button>`).slice(0,5).join('')}${hist.length>5?`<details><summary>Older tests</summary>${hist.map((h,k)=>`<button class="opt" onclick="view(${k})">${esc(h.course)}: ${right(h)}/${h.items.length}<br>${esc(h.date)}</button>`).slice(5).join('')}</details>`:''}</div>`:''}
   <div class="box"><b>Start a test</b>
-  ${names.length?`<select id="course">${names.map(n=>`<option value="${esc(n)}">${esc(n)} (${data[n].length})</option>`).join('')}</select>
+  ${names.length?`<select id="course" onchange="showTopics()">${names.map(n=>`<option value="${esc(n)}">${esc(n)} (${data[n].length})</option>`).join('')}</select>
+  <div id="tlist"></div>
   <input id="num" type="number" placeholder="How many questions? (20)">
   <input id="mins" type="number" placeholder="How many minutes? (15)">
   <button onclick="start()">Start test</button>`:'<p>No questions yet. Add some below.</p>'}</div>
+  ${names.length?`<div class="box"><b>Topics</b><select id="tcourse" onchange="loadTopics()">${names.map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select>
+  <textarea id="tnames" rows="6" placeholder="Type your course outline, one topic on each line"></textarea>
+  <button id="tbtn" onclick="sortTopics()">Sort questions into topics</button><p id="tstatus" role="status"></p></div>`:''}
   <div class="box"><b>Add past question PDFs</b>
   <input id="gkey" type="password" placeholder="Paste your Gemini key" value="${esc(load('cbtKey',''))}">
   <input id="pname" placeholder="Course name, e.g. GST 101">
@@ -119,11 +157,12 @@ EXP: 2 and 2 make 4"></textarea>
   <button onclick="add()">Add questions</button></div>
   <div class="box"><b>Full backup</b><p>Saves your questions, progress and history. Your Gemini key is not included.</p>
   <button onclick="backup()">Save backup file</button><p>Restore from a backup file:</p><input type="file" accept=".json,application/json" onchange="restoreFile(this)"></div>`;
+  if($('course')){showTopics();loadTopics()}
 }
 
 function backup(){
   const a=document.createElement('a');
-  a.href=URL.createObjectURL(new Blob([JSON.stringify({full:1,data,seen,hist,fix})],{type:'application/json'}));
+  a.href=URL.createObjectURL(new Blob([JSON.stringify({full:1,data,seen,hist,fix,topics})],{type:'application/json'}));
   a.download='ig-smart-prep-backup.json';
   document.body.appendChild(a);a.click();a.remove();
 }
@@ -136,6 +175,7 @@ function restore(text){
     const have=new Set(hist.map(h=>JSON.stringify(h)));
     hist=hist.concat(b.hist.filter(h=>!have.has(JSON.stringify(h)))).sort((x,y)=>(y.t||0)-(x.t||0)).slice(0,50);
     fix=[...new Set(fix.concat(b.fix||[]))];
+    Object.assign(topics,b.topics||{});put('cbtTopics',topics);
     saveSeen();put('cbtHist',hist);put('cbtFix',fix);
   }else Object.assign(data,b);
   save();home();alert('Backup restored');
@@ -174,7 +214,8 @@ const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()
 
 function start(){
   course=$('course').value;
-  const d=new Set(seen[course]||[]), all=shuffle([...data[course]]);
+  const picks=[...document.querySelectorAll('.tp:checked')].map(x=>x.value);
+  const d=new Set(seen[course]||[]), all=shuffle(data[course].filter(q=>!picks.length||picks.includes(q.t)));
   const list=all.filter(q=>!d.has(hid(q))).concat(all.filter(q=>d.has(hid(q)))).slice(0,Math.abs(+$('num').value)||20);
   run(list,Math.abs(+$('mins').value)||15);
 }
