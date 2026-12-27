@@ -54,34 +54,53 @@ async function ask(key,parts){
   throw new Error(last);
 }
 
+async function retry(key,parts){
+  for(let n=0;;n++){
+    try{return await ask(key,parts)}
+    catch(e){if(n===3||/^(400|401|403|404)/.test(e.message))throw e;await new Promise(r=>setTimeout(r,20000*(n+1)))}
+  }
+}
+
 async function extract(){
   if(busy)return;
   const key=$('gkey').value.trim(), name=$('pname').value.trim(), files=[...$('pdf').files];
   if(!key||!name||!files.length)return status('Add your key, the course name and a PDF.');
   put('cbtKey',key);busy=true;$('go').disabled=true;
-  let added=0,msg;
+  let added=0,msg,awake;
+  try{awake=await navigator.wakeLock.request('screen')}catch(e){}
   try{
     if(!window.PDFLib)throw new Error('PDF tool did not load. Reload the page.');
     for(const f of files){
       const src=await PDFLib.PDFDocument.load(await f.arrayBuffer());
       const total=src.getPageCount(), id=name+'|'+f.name+'|'+f.size;
-      for(let p=done[id]||0;p<total;p+=STEP){
-        status(`${f.name}: reading from page ${p+1} of ${total}. Keep this page open.`);
-        const part=await PDFLib.PDFDocument.create();
-        const nums=[...Array(Math.min(STEP,total-p)).keys()].map(n=>n+p);
-        (await part.copyPages(src,nums)).forEach(x=>part.addPage(x));
-        const r=await ask(key,[{inline_data:{mime_type:'application/pdf',data:await part.saveAsBase64()}},{text:PROMPT+` The first page given here is page ${p+1} of the file.`}]);
-        const ok=(r.q||[]).filter(q=>q.q&&Array.isArray(q.o)&&q.o.length>1&&q.o.length<6&&Number.isInteger(q.a)&&q.a>=0&&q.a<q.o.length);
-        const have=data[name]||[], seen=new Set(have.map(q=>q.q+q.o));
-        const fresh=ok.filter(q=>!seen.has(q.q+q.o)&&seen.add(q.q+q.o));
-        data[name]=have.concat(fresh);added+=fresh.length;
-        (r.bad||[]).forEach(x=>fix.push(`${name}, ${f.name}: ${x}`));
-        save();put('cbtFix',fix);
-        done[id]=p+nums.length;put('cbtDone',done);
+      for(let p=done[id]||0;p<total;){
+        status(`${f.name}: ${p} of ${total} pages done. Reading more. You can start a test while you wait.`);
+        const starts=[0,1,2].map(n=>p+n*STEP).filter(x=>x<total), jobs=[];
+        for(const from of starts){
+          const part=await PDFLib.PDFDocument.create();
+          const nums=[...Array(Math.min(STEP,total-from)).keys()].map(n=>n+from);
+          (await part.copyPages(src,nums)).forEach(x=>part.addPage(x));
+          jobs.push(retry(key,[{inline_data:{mime_type:'application/pdf',data:await part.saveAsBase64()}},{text:PROMPT+` The first page given here is page ${from+1} of the file.`}]));
+        }
+        const results=await Promise.allSettled(jobs);
+        let failed;
+        results.forEach((res,n)=>{
+          if(res.status==='rejected'){failed=failed||res.reason;return}
+          const r=res.value;
+          const ok=(r.q||[]).filter(q=>q.q&&Array.isArray(q.o)&&q.o.length>1&&q.o.length<6&&Number.isInteger(q.a)&&q.a>=0&&q.a<q.o.length);
+          const have=data[name]||[], seenQ=new Set(have.map(q=>q.q+q.o));
+          const fresh=ok.filter(q=>!seenQ.has(q.q+q.o)&&seenQ.add(q.q+q.o));
+          data[name]=have.concat(fresh);added+=fresh.length;
+          fix.push(...(r.bad||[]).map(x=>`${name}, ${f.name}: ${x}`).filter(x=>!fix.includes(x)));
+          if(!failed){p=Math.min(starts[n]+STEP,total);done[id]=p}
+        });
+        save();put('cbtFix',fix);put('cbtDone',done);
+        if(failed)throw failed;
       }
     }
     msg=`Done. Added ${added} questions.`;
   }catch(e){msg=`Stopped after adding ${added}. ${e.message} Choose the same PDF again to continue.`}
+  if(awake)awake.release().catch(()=>{});
   busy=false;
   if($('go')){home();status(msg)}
 }
@@ -129,7 +148,7 @@ async function sortTopics(){
 function home(){
   clearInterval(clock);
   const names=Object.keys(data);
-  app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 10</p><p>Study smarter. Practise better. Perform brighter.</p>
+  app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 11</p><p>Study smarter. Practise better. Perform brighter.</p>
   ${names.length?`<div class="box"><b>Your progress</b>${names.map((n,i)=>`<p>${esc(n)}: ${count(n)} of ${data[n].length} done, ${data[n].length-count(n)} left</p><progress style="width:100%" max="${data[n].length}" value="${count(n)}"></progress>${count(n)?`<button onclick="delete seen[Object.keys(data)[${i}]];saveSeen();push();home()">Start ${esc(n)} over</button>`:''}`).join('')}</div>`:''}
   ${hist.length?`<div class="box"><b>History (last 50 tests)</b>${hist.map((h,k)=>`<button class="opt" onclick="view(${k})">${esc(h.course)}: ${right(h)}/${h.items.length}<br>${esc(h.date)}</button>`).slice(0,5).join('')}${hist.length>5?`<details><summary>Older tests</summary>${hist.map((h,k)=>`<button class="opt" onclick="view(${k})">${esc(h.course)}: ${right(h)}/${h.items.length}<br>${esc(h.date)}</button>`).slice(5).join('')}</details>`:''}</div>`:''}
   <div class="box"><b>Start a test</b>
@@ -325,7 +344,7 @@ const testing=()=>!!$('time');
 const oldHome=home, oldView=view, oldFinish=finish;
 
 home=function(){
-  if(!me){clearInterval(clock);app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 10</p><div class="box"><p>Sign in to practise. Your name, email, scores and progress are shared with the admin.</p><button onclick="signIn()">Sign in with Google</button><p id="lstatus">${esc(note)}</p></div>`;return}
+  if(!me){clearInterval(clock);app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 11</p><div class="box"><p>Sign in to practise. Your name, email, scores and progress are shared with the admin.</p><button onclick="signIn()">Sign in with Google</button><p id="lstatus">${esc(note)}</p></div>`;return}
   oldHome();
   if(!isAdmin())app.querySelectorAll('.box').forEach(b=>{const t=b.querySelector('b');if(t&&['Topics','Add past question PDFs','Check these yourself','Type or restore','Full backup'].includes(t.textContent))b.remove()});
   app.insertAdjacentHTML('beforeend',`<div class="box"><b>My account</b><p>${esc(me.email)}</p><input id="myname" value="${esc(me.name)}"><button onclick="rename()">Save my name</button><button onclick="auth.signOut()">Sign out</button></div>`+
