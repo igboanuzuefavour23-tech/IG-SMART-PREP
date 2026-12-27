@@ -88,9 +88,8 @@ async function extract(){
           if(res.status==='rejected'){failed=failed||res.reason;return}
           const r=res.value;
           const ok=(r.q||[]).filter(q=>q.q&&Array.isArray(q.o)&&q.o.length>1&&q.o.length<6&&Number.isInteger(q.a)&&q.a>=0&&q.a<q.o.length);
-          const have=data[name]||[], seenQ=new Set(have.map(q=>q.q+q.o));
-          const fresh=ok.filter(q=>!seenQ.has(q.q+q.o)&&seenQ.add(q.q+q.o));
-          data[name]=have.concat(fresh);added+=fresh.length;
+          const have=dedupe(data[name]||[]), merged=dedupe(have.concat(ok));
+          added+=merged.length-have.length;data[name]=merged;
           fix.push(...(r.bad||[]).map(x=>`${name}, ${f.name}: ${x}`).filter(x=>!fix.includes(x)));
           if(!failed){p=Math.min(starts[n]+STEP,total);done[id]=p}
         });
@@ -103,6 +102,7 @@ async function extract(){
   if(awake)awake.release().catch(()=>{});
   busy=false;
   if($('go')){home();status(msg)}
+  if(msg.startsWith('Done'))checkAnswers(name);
 }
 
 const hid=q=>{let h=5381;for(const c of q.q+q.o)h=(h*33^c.charCodeAt(0))>>>0;return h};
@@ -145,10 +145,21 @@ async function sortTopics(){
   if($('tbtn')){home();say(msg)}
 }
 
+// same wording (ignoring numbering, dashes, punctuation) with mostly the same options = one question
+const flat=t=>String(t).toLowerCase().replace(/^\s*(question\s*\d+|\(?[a-e][.)]\s|\d+\s*[.)]\s)\s*/,'').replace(/[\s\-_.,:;'"’“”…?!()]+/g,'');
+function dedupe(list){
+  const groups=new Map();
+  return list.filter(q=>{
+    const k=flat(q.q), opts=q.o.map(flat), g=groups.get(k)||[];
+    if(g.some(o=>opts.filter(x=>o.includes(x)).length*2>opts.length))return false;
+    g.push(opts);groups.set(k,g);return true;
+  });
+}
+
 function home(){
   clearInterval(clock);
   const names=Object.keys(data);
-  app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 11</p><p>Study smarter. Practise better. Perform brighter.</p>
+  app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 15</p><p>Study smarter. Practise better. Perform brighter.</p>
   ${names.length?`<div class="box"><b>Your progress</b>${names.map((n,i)=>`<p>${esc(n)}: ${count(n)} of ${data[n].length} done, ${data[n].length-count(n)} left</p><progress style="width:100%" max="${data[n].length}" value="${count(n)}"></progress>${count(n)?`<button onclick="delete seen[Object.keys(data)[${i}]];saveSeen();push();home()">Start ${esc(n)} over</button>`:''}`).join('')}</div>`:''}
   ${hist.length?`<div class="box"><b>History (last 50 tests)</b>${hist.map((h,k)=>`<button class="opt" onclick="view(${k})">${esc(h.course)}: ${right(h)}/${h.items.length}<br>${esc(h.date)}</button>`).slice(0,5).join('')}${hist.length>5?`<details><summary>Older tests</summary>${hist.map((h,k)=>`<button class="opt" onclick="view(${k})">${esc(h.course)}: ${right(h)}/${h.items.length}<br>${esc(h.date)}</button>`).slice(5).join('')}</details>`:''}</div>`:''}
   <div class="box"><b>Start a test</b>
@@ -234,7 +245,7 @@ const shuffle=a=>{for(let i=a.length-1;i>0;i--){const j=Math.floor(Math.random()
 function start(){
   course=$('course').value;
   const picks=[...document.querySelectorAll('.tp:checked')].map(x=>x.value);
-  const d=new Set(seen[course]||[]), all=shuffle(data[course].filter(q=>!picks.length||picks.includes(q.t)));
+  const d=new Set(seen[course]||[]), all=shuffle(dedupe(data[course]).filter(q=>!picks.length||picks.includes(q.t)));
   const list=all.filter(q=>!d.has(hid(q))).concat(all.filter(q=>d.has(hid(q)))).slice(0,Math.abs(+$('num').value)||20);
   run(list,Math.abs(+$('mins').value)||15);
 }
@@ -344,11 +355,11 @@ const testing=()=>!!$('time');
 const oldHome=home, oldView=view, oldFinish=finish;
 
 home=function(){
-  if(!me){clearInterval(clock);app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 11</p><div class="box"><p>Sign in to practise. Your name, email, scores and progress are shared with the admin.</p><button onclick="signIn()">Sign in with Google</button><p id="lstatus">${esc(note)}</p></div>`;return}
+  if(!me){clearInterval(clock);app.innerHTML=`<h1>IG Smart Prep</h1><p>Version 15</p><div class="box"><p>Sign in to practise. Your name, email, scores and progress are shared with the admin.</p><button onclick="signIn()">Sign in with Google</button><p id="lstatus">${esc(note)}</p></div>`;return}
   oldHome();
   if(!isAdmin())app.querySelectorAll('.box').forEach(b=>{const t=b.querySelector('b');if(t&&['Topics','Add past question PDFs','Check these yourself','Type or restore','Full backup'].includes(t.textContent))b.remove()});
   app.insertAdjacentHTML('beforeend',`<div class="box"><b>My account</b><p>${esc(me.email)}</p><input id="myname" value="${esc(me.name)}"><button onclick="rename()">Save my name</button><button onclick="auth.signOut()">Sign out</button></div>`+
-  (isAdmin()?`<div class="box"><b>Admin</b><button onclick="publish()">Publish questions to everyone</button><button onclick="people()">See everyone’s progress</button><p id="astatus">${esc(note)}</p></div>`:`<p>${esc(note)}</p>`));
+  (isAdmin()?`<div class="box"><b>Admin</b><select id="ccourse">${Object.keys(data).map(n=>`<option value="${esc(n)}">${esc(n)}</option>`).join('')}</select><button onclick="checkAnswers()">Check answers and remove repeats</button><button onclick="publish()">Publish questions to everyone</button><button onclick="people()">See everyone’s progress</button><p id="astatus">${esc(note)}</p></div>`:`<p>${esc(note)}</p>`));
 };
 view=function(k){oldView(k);if(!isAdmin())app.querySelectorAll('button').forEach(b=>{if(b.textContent==='Get detailed explanations')b.remove()})};
 finish=function(){oldFinish();push()};
@@ -431,5 +442,79 @@ auth.onAuthStateChanged(async u=>{
   try{await sync(u);note=''}catch(e){note='Could not sync. '+e.message}
   if(!testing())home();
 });
+const norm=t=>String(t).toLowerCase().replace(/^\s*(question\s*\d+|\(?[a-e][.)])\s*/,'').replace(/[-_.,:;'"’…]+/g,' ').replace(/\s+/g,' ').trim();
+const garbled=q=>/\?\s*,|\/\s*\?/.test(q.q+' '+q.o.join(' '));
+async function askSearch(key,text){
+  for(const m of MODELS){
+    try{
+      const r=await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':key},body:JSON.stringify({contents:[{parts:[{text}]}],tools:[{google_search:{}}]})});
+      const j=await r.json();if(!r.ok)continue;
+      const c=j.candidates[0], t=c.content.parts.filter(p=>!p.thought).map(p=>p.text||'').join('');
+      const out=JSON.parse(t.slice(t.indexOf('{'),t.lastIndexOf('}')+1));
+      out.searched=!!c.groundingMetadata?.webSearchQueries?.length;return out;
+    }catch(e){}
+  }
+}
+async function checkAnswers(course){
+  if(busy)return;
+  const c=course||$('ccourse').value, key=load('cbtKey','');
+  const say=t=>{const e=$('astatus');if(e)e.textContent=t};
+  if(!key)return say('Your Gemini key is missing. Upload a PDF once with it.');
+  busy=true;
+  const drop=(q,why)=>{data[c]=data[c].filter(x=>x!==q);if(why)fix.push(`${c}: ${why}: ${q.q}`)};
+  data[c]=dedupe(data[c]);
+  data[c].filter(garbled).forEach(q=>drop(q,'Symbols could not be read'));
+  const todo=data[c].filter(q=>!q.v);
+  let msg='', searched=0, plain=0;
+  try{
+    for(let i=0;i<todo.length;i+=20){
+      say(`Checking ${i+1} of ${todo.length}. Keep this page open.`);
+      const batch=todo.slice(i,i+20);
+      const prompt=`Check these university exam questions carefully. Ignore any earlier answer. Search for reliable educational sources if you can. The same fact must always get the same answer. If two options are equally correct, none is correct, or you are not sure, use -1. Reply with only JSON: {"r":[[question number,correct option number or -1,"one or two sentence reason"]]}.\n\n${batch.map((q,n)=>`Question ${n}: ${q.q}\n${q.o.map((o,k)=>k+') '+o).join('\n')}`).join('\n\n')}`;
+      let r=await askSearch(key,prompt);
+      if(r&&r.searched)searched+=batch.length;else{plain+=batch.length;if(!r)r=await retry(key,[{text:prompt}])}
+      (r.r||[]).forEach(([n,a,why])=>{
+        const q=batch[n];if(!q)return;
+        if(a===-1)return drop(q,'Doubtful answer');
+        if(!Number.isInteger(a)||a<0||a>=q.o.length)return;
+        if(a!==q.a)delete q.d;
+        q.a=a;q.e=String(why);q.v=1;q.g=!!r.searched;
+      });
+      save();put('cbtFix',fix);
+    }
+  }catch(e){msg=`Stopped. ${e.message} Tap again to continue. `}
+  const before=data[c].length;
+  data[c]=dedupe(data[c]);
+  save();put('cbtFix',fix);busy=false;
+  msg+=`${searched} checked with Google Search, ${plain} without it. ${before-data[c].length} repeats removed. ${data[c].filter(q=>!q.v).length} still unchecked. Tap Publish when you are done.`;
+  if(!testing()){home();say(msg)}
+}
+function setAnswer(course,id,a,k,n){
+  const q=(data[course]||[]).find(x=>hid(x)===id);if(!q)return;
+  q.a=a;q.v=1;q.e='Answer set by admin.';delete q.d;save();
+  const item=hist[k].items[n];item.a=a;item.e=q.e;put('cbtHist',hist);push();view(k);
+}
+const checkedView=view;
+view=function(k){
+  checkedView(k);
+  const h=hist[k];
+  app.querySelectorAll('.box').forEach((b,i)=>{
+    const q=h.items[i-1];if(!q)return;
+    const cur=(data[h.course]||[]).find(x=>hid(x)===hid(q));
+    if(cur&&cur.g){const tag=document.createElement('p');tag.textContent='Answer checked with Google Search';b.appendChild(tag)}
+    const l=document.createElement('a');
+    l.href='https://www.google.com/search?udm=50&q='+encodeURIComponent('Which option is correct? '+q.q+' Options: '+q.o.join('; '));
+    l.target='_blank';l.rel='noopener';l.textContent='Ask Google AI Mode';l.style.cssText='display:block;padding:8px 0';
+    b.appendChild(l);
+  });
+  if(!isAdmin())return;
+  app.querySelectorAll('.box').forEach((b,i)=>{
+    const q=h.items[i-1];if(!q)return;
+    const s=document.createElement('select');
+    s.innerHTML='<option value="">Wrong answer? Choose the right one</option>'+q.o.map((o,j)=>`<option value="${j}">${esc(o)}</option>`).join('');
+    s.onchange=()=>{if(s.value!=='')setAnswer(h.course,hid(q),+s.value,k,i-1)};
+    b.appendChild(s);
+  });
+};
 home();
 </script>
